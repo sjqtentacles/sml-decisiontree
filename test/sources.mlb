@@ -1,0 +1,14 @@
+(* Test executable basis: the decision-tree library plus the harness,
+   helpers, and per-feature suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/decisiontree.mlb
+
+harness.sml
+support.sml
+test_impurity.sml
+test_classifier.sml
+test_regressor.sml
+test_determinism.sml
+entry.sml
+main.sml
