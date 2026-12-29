@@ -73,6 +73,16 @@ struct
       val near = T.fitRegressor deep
                    { features = [[0.0],[1.0],[2.0]], targets = [0.1, 0.1, 0.2] }
       val () = Harness.checkInt "one different target -> two leaves" (2, T.numLeaves near)
+
+      val () = Harness.section "predictClass rounds exact halves to even"
+      fun rounded y =
+        T.predictClass (T.fitRegressor deep { features = [[0.0]], targets = [y] }) [0.0]
+      fun rounds (name, y, expected) = Harness.checkInt name (expected, rounded y)
+      val () = List.app rounds
+        [ ("0.5 -> 0", 0.5, 0), ("1.5 -> 2", 1.5, 2), ("2.5 -> 2", 2.5, 2),
+          ("-0.5 -> 0", ~0.5, 0), ("-1.5 -> -2", ~1.5, ~2), ("-2.5 -> -2", ~2.5, ~2),
+          ("2.51 -> 3", 2.51, 3), ("-2.49 -> -2", ~2.49, ~2),
+          ("smallest 32-bit int", ~2147483648.3, ~2147483648) ]
     in
       ()
     end

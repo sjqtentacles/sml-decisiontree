@@ -146,7 +146,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (85 assertions): the exposed
+Both compilers run the same strict-TDD suite (94 assertions): the exposed
 impurity helpers (Gini / entropy / variance) against hand-derived closed
 forms; a linearly separable and a 2-D quadrant classification problem each
 reaching 100% training accuracy; the `maxDepth` and `minSplit` stopping rules;

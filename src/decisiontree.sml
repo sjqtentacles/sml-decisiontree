@@ -426,7 +426,18 @@ struct
       walk root
     end
 
-  fun predictClass tree x = Real.round (predict tree x)
+  (* Exact halves go to the even neighbour. `Real.round` should do that, but
+     Poly/ML 5.9.2 rounds them up on arm64. *)
+  fun predictClass tree x =
+    let
+      val v = predict tree x
+      val n = Real.trunc v
+      val d = Real.abs (v - real n)
+    in
+      if d > 0.5 orelse (Real.== (d, 0.5) andalso n mod 2 <> 0)
+      then (if v < 0.0 then n - 1 else n + 1)
+      else n
+    end
 
   (* ---- introspection ---- *)
 

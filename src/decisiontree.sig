@@ -101,8 +101,9 @@ sig
      regressor). *)
   val predict : tree -> real list -> real
 
-  (* `predictClass t x` is `predict` rounded to the nearest integer; intended
-     for classifiers, where leaves store integer class labels exactly. *)
+  (* `predictClass t x` is `predict` rounded to the nearest integer (an exact
+     half to the even one); intended for classifiers, where leaves store
+     integer class labels exactly. *)
   val predictClass : tree -> real list -> int
 
   (* ---- introspection ---- *)
