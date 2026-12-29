@@ -33,7 +33,8 @@ struct
     | Branch of { feature : int, threshold : real, value : real,
                   left : node, right : node }
 
-  type tree = node
+  (* `dim` is the feature dimension the tree was fitted on. *)
+  type tree = { dim : int, root : node }
 
   (* ---- Basis-only stable merge sort on lists ---- *)
 
@@ -123,6 +124,8 @@ struct
 
   (* ---- dataset validation ---- *)
 
+  (* NaN has no place in the feature order, so it is refused here. Infinite
+     feature values are ordered and are fine. *)
   fun validate (features, n) =
     let
       val rows = List.length features
@@ -138,6 +141,8 @@ struct
         in
           if List.exists (fn r => List.length r <> dim) features
           then raise InvalidData "ragged feature rows"
+          else if List.exists (List.exists Real.isNan) features
+          then raise InvalidData "NaN feature value"
           else dim
         end
     end
@@ -150,11 +155,22 @@ struct
 
   (* ---- generic split search ----
 
-     `impurityOf samples` is the node impurity used to score a candidate
-     split (weighted child impurity). We pick the split minimising the
-     weighted child impurity, breaking ties by lowest feature index then
-     lowest threshold. Returns NONE when no split puts samples on both
-     sides. *)
+     We pick the split minimising the weighted child impurity, breaking ties
+     by lowest feature index then lowest threshold. Returns NONE when no split
+     puts samples on both sides. *)
+
+  (* A threshold t with a <= t < b, for a < b, so that it separates them: the
+     midpoint when rounding allows. The sum may overflow, and the midpoint of
+     neighbouring reals may round up to b; with an infinite end there may be no
+     midpoint at all, and then a itself serves. *)
+  fun midpoint (a, b) =
+    let
+      fun separates t = a <= t andalso t < b
+      val m = (a + b) / 2.0
+      val halves = a / 2.0 + b / 2.0
+    in
+      if separates m then m else if separates halves then halves else a
+    end
 
   fun candidateThresholds (samples, i) =
     let
@@ -167,7 +183,7 @@ struct
             if Real.== (x, y) then uniq (y :: rest) else x :: uniq (y :: rest)
       val us = uniq sorted
       (* midpoints of consecutive unique values *)
-      fun midpoints (a :: b :: rest) = ((a + b) / 2.0) :: midpoints (b :: rest)
+      fun midpoints (a :: b :: rest) = midpoint (a, b) :: midpoints (b :: rest)
         | midpoints _ = []
     in
       midpoints us
@@ -176,21 +192,33 @@ struct
   fun partitionBy (samples, i, thr) =
     List.partition (fn s => featOf s i <= thr) samples
 
-  (* Find the best (feature, threshold). `impurity` maps a sample list to its
-     impurity. Lower weighted child impurity is better; ties broken by lowest
-     feature index then lowest threshold (we scan in that order and only
-     replace on a strict improvement). *)
-  fun bestSplit impurity (samples, dim) =
+  (* Scoring. A scorer is applied to a node's samples and gives
+       score (left, right) - the score of a candidate split of that node;
+       better (s, s')      - whether s is a strict improvement on s'.
+     Scores that are mathematically equal must not count as an improvement
+     because of rounding, or the tie-break (and with it the independence from
+     row order) is lost. *)
+
+  (* Weighted child impurity in floating point. Differences below 1e-12 of the
+     node's own impurity, which bounds every score, are rounding noise. *)
+  fun realScorer impurity samples =
     let
-      val n = List.length samples
-      val nReal = real n
-      fun scoreOf left right =
-        let
-          val nl = List.length left
-          val nr = List.length right
-        in
-          (real nl * impurity left + real nr * impurity right) / nReal
-        end
+      val nReal = real (List.length samples)
+      val whole = impurity samples
+      val noise = if Real.isFinite whole then 1E~12 * whole else 0.0
+    in
+      { score = fn (left, right) =>
+          (real (List.length left) * impurity left
+           + real (List.length right) * impurity right) / nReal,
+        better = fn (sc : real, best) => sc < best - noise }
+    end
+
+  (* Find the best (feature, threshold). Ties are broken by lowest feature
+     index then lowest threshold (we scan in that order and only replace on a
+     strict improvement). *)
+  fun bestSplit scorer (samples, dim) =
+    let
+      val { score, better } = scorer samples
       (* fold over features 0..dim-1, then thresholds within each *)
       fun overThresholds (i, thrs, best) =
         case thrs of
@@ -203,12 +231,12 @@ struct
                   overThresholds (i, rest, best)
                 else
                   let
-                    val sc = scoreOf left right
+                    val sc = score (left, right)
                     val best' =
                       case best of
                           NONE => SOME (sc, i, thr, left, right)
                         | SOME (bsc, _, _, _, _) =>
-                            if sc < bsc then SOME (sc, i, thr, left, right)
+                            if better (sc, bsc) then SOME (sc, i, thr, left, right)
                             else best
                   in
                     overThresholds (i, rest, best')
@@ -232,10 +260,10 @@ struct
   (* ---- generic grower ----
 
      `leafValue samples`  -> the real a leaf predicts.
-     `impurity samples`   -> node impurity for scoring.
+     `scorer samples`     -> how to score this node's splits (see above).
      `isPure samples`     -> true when no split can help (all one class /
-                             zero variance). *)
-  fun grow { leafValue, impurity, isPure } (params : params) =
+                             all one target). *)
+  fun grow { leafValue, scorer, isPure } (params : params) =
     let
       val { maxDepth, minSplit } = params
       fun build (samples, depth) =
@@ -246,7 +274,7 @@ struct
           if depth >= maxDepth orelse n < minSplit orelse isPure samples then
             Leaf v
           else
-            case bestSplit impurity (samples, vecDim samples) of
+            case bestSplit scorer (samples, vecDim samples) of
                 NONE => Leaf v
               | SOME (i, thr, left, right) =>
                   Branch { feature = i, threshold = thr, value = v,
@@ -294,11 +322,30 @@ struct
                   (l0, c0) rest)
     end
 
-  fun classImpurity crit samples =
+  fun entropyOf samples = entropy (List.map #2 (classCounts samples))
+
+  (* Gini scores are ratios of integers, so compare them exactly. With SL, SR
+     the sums of squared class counts, the weighted child impurity is
+     1 - (SL/nl + SR/nr) / n; smaller impurity is a larger SL/nl + SR/nr, kept
+     as the fraction (SL*nr + SR*nl, nl*nr). *)
+  fun giniScorer _ =
     let
-      val counts = List.map #2 (classCounts samples)
+      fun side samples =
+        List.foldl
+          (fn ((_, c), (n, s)) =>
+             let val c = IntInf.fromInt c
+             in (IntInf.+ (n, c), IntInf.+ (s, IntInf.* (c, c))) end)
+          (IntInf.fromInt 0, IntInf.fromInt 0) (classCounts samples)
     in
-      case crit of Gini => gini counts | Entropy => entropy counts
+      { score = fn (left, right) =>
+          let
+            val (nl, sl) = side left
+            val (nr, sr) = side right
+          in
+            (IntInf.+ (IntInf.* (sl, nr), IntInf.* (sr, nl)), IntInf.* (nl, nr))
+          end,
+        better = fn ((num, den), (num', den')) =>
+          IntInf.> (IntInf.* (num, den'), IntInf.* (num', den)) }
     end
 
   fun classIsPure samples =
@@ -315,13 +362,19 @@ struct
 
   fun fitClassifierWith crit params { features, labels } =
     let
-      val _ = validate (features, List.length labels)
+      val dim = validate (features, List.length labels)
       val samples = mkSamplesClass (features, labels)
+      fun leafValue ss = real (pluralityLabel ss)
+      val root =
+        case crit of
+            Gini =>
+              grow { leafValue = leafValue, scorer = giniScorer,
+                     isPure = classIsPure } params (samples, 0)
+          | Entropy =>
+              grow { leafValue = leafValue, scorer = realScorer entropyOf,
+                     isPure = classIsPure } params (samples, 0)
     in
-      grow { leafValue = fn ss => real (pluralityLabel ss),
-             impurity = classImpurity crit,
-             isPure = classIsPure }
-           params (samples, 0)
+      { dim = dim, root = root }
     end
 
   fun fitClassifier params data = fitClassifierWith Gini params data
@@ -332,8 +385,12 @@ struct
 
   fun regImpurity samples = variance (targetsOf samples)
 
+  (* Compare the targets themselves: the computed variance of equal reals is
+     not always 0.0, because their computed mean may be off by a rounding. *)
   fun regIsPure samples =
-    Real.== (variance (targetsOf samples), 0.0)
+    case targetsOf samples of
+        [] => true
+      | y :: ys => List.all (fn y' => Real.== (y, y')) ys
 
   fun mkSamplesReg (features, targets) =
     ListPair.map
@@ -342,35 +399,46 @@ struct
 
   fun fitRegressor params { features, targets } =
     let
-      val _ = validate (features, List.length targets)
+      val dim = validate (features, List.length targets)
+      val () = if List.all Real.isFinite targets then ()
+               else raise InvalidData "NaN or infinite target"
       val samples = mkSamplesReg (features, targets)
     in
-      grow { leafValue = fn ss => mean (targetsOf ss),
-             impurity = regImpurity,
-             isPure = regIsPure }
-           params (samples, 0)
+      { dim = dim,
+        root = grow { leafValue = fn ss => mean (targetsOf ss),
+                      scorer = realScorer regImpurity,
+                      isPure = regIsPure }
+                    params (samples, 0) }
     end
 
   (* ---- prediction ---- *)
 
-  fun predict tree x =
+  fun predict ({ dim, root } : tree) x =
     let
       val v = Vector.fromList x
+      val () = if Vector.length v = dim then ()
+               else raise InvalidData "sample length differs from the feature dimension"
       fun walk (Leaf value) = value
         | walk (Branch { feature, threshold, left, right, ... }) =
             if Vector.sub (v, feature) <= threshold then walk left
             else walk right
     in
-      walk tree
+      walk root
     end
 
   fun predictClass tree x = Real.round (predict tree x)
 
   (* ---- introspection ---- *)
 
-  fun depth (Leaf _) = 0
-    | depth (Branch { left, right, ... }) = 1 + Int.max (depth left, depth right)
+  fun depth ({ root, ... } : tree) =
+    let
+      fun go (Leaf _) = 0
+        | go (Branch { left, right, ... }) = 1 + Int.max (go left, go right)
+    in go root end
 
-  fun numLeaves (Leaf _) = 1
-    | numLeaves (Branch { left, right, ... }) = numLeaves left + numLeaves right
+  fun numLeaves ({ root, ... } : tree) =
+    let
+      fun go (Leaf _) = 1
+        | go (Branch { left, right, ... }) = go left + go right
+    in go root end
 end

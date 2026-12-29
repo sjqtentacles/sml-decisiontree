@@ -68,6 +68,39 @@ struct
       val () = Harness.checkRaises "feature/label mismatch raises"
                  (fn () => T.fitClassifier deep
                              { features = [[1.0], [2.0]], labels = [0] })
+      (* like checkRaises, but only the documented exception counts *)
+      fun invalid name f =
+        Harness.check name ((ignore (f ()); false) handle T.InvalidData _ => true | _ => false)
+      val nan = 0.0 / 0.0
+      val () = invalid "NaN feature raises InvalidData"
+                 (fn () => T.fitClassifier deep { features = [[nan], [1.0]], labels = [0, 1] })
+      val () = invalid "single NaN row raises InvalidData"
+                 (fn () => T.fitClassifier deep { features = [[1.0, nan]], labels = [0] })
+
+      val () = Harness.section "predict checks the sample length"
+      val () = invalid "empty sample raises InvalidData" (fn () => T.predict sep [])
+      val () = invalid "long sample raises InvalidData" (fn () => T.predict sep [5.0, 1.0])
+      val () = invalid "predictClass of a short sample raises InvalidData"
+                 (fn () => T.predictClass grid [9.0])
+      val leaf = T.fitClassifier deep { features = [[1.0, 2.0]], labels = [3] }
+      val () = invalid "a single-leaf tree checks it too" (fn () => T.predictClass leaf [1.0])
+      val () = Harness.checkInt "right length still predicts" (3, T.predictClass leaf [0.0, 0.0])
+
+      val () = Harness.section "distinct feature values are always separable"
+      fun pair name (a, b) =
+        let val t = T.fitClassifier deep { features = [[b], [a]], labels = [1, 0] }
+        in Harness.check name
+             (T.numLeaves t = 2 andalso T.predictClass t [a] = 0
+              andalso T.predictClass t [b] = 1)
+        end
+      val ulp = Math.pow (2.0, ~52.0)
+      val () = pair "neighbouring reals, midpoint rounds down" (1.0, 1.0 + ulp)
+      val () = pair "neighbouring reals, midpoint rounds up" (1.0 + ulp, 1.0 + 2.0 * ulp)
+      val () = pair "sum overflows" (1E308, 1.5E308)
+      val () = pair "negative sum overflows" (~1.5E308, ~1E308)
+      val () = pair "upper value infinite" (0.0, Real.posInf)
+      val () = pair "lower value infinite" (Real.negInf, 0.0)
+      val () = pair "both values infinite" (Real.negInf, Real.posInf)
 
       val () = Harness.section "entropy criterion also separates"
       val sepE = T.fitClassifierWith T.Entropy deep
