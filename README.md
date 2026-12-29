@@ -126,7 +126,8 @@ val numLeaves : tree -> int    (* number of leaves (>= 1)                     *)
   feature dimension). `fitClassifier`/`fitRegressor` raise `InvalidData` on an
   empty dataset, ragged rows, a feature/label count mismatch, a NaN feature,
   or a NaN or infinite regression target. `predict`/`predictClass` raise it
-  when the sample's length differs from the training rows'.
+  when the sample's length differs from the training rows', and
+  `gini`/`entropy` raise it on a negative count.
 - **Splits** send a sample left iff its feature value is `<= threshold`.
 - `fitClassifier` uses **Gini**; `fitClassifierWith Entropy` uses entropy.
   Both produce identical splits on cleanly separable data.
@@ -145,7 +146,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (80 assertions): the exposed
+Both compilers run the same strict-TDD suite (85 assertions): the exposed
 impurity helpers (Gini / entropy / variance) against hand-derived closed
 forms; a linearly separable and a 2-D quadrant classification problem each
 reaching 100% training accuracy; the `maxDepth` and `minSplit` stopping rules;

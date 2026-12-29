@@ -40,6 +40,23 @@ struct
       val () = checkApprox "entropy with zeros ignores them"
                  (ln 2.0, T.entropy [0, 5, 5, 0])
 
+      val () = Harness.section "class counts outside the usual range"
+      fun refused f counts =
+        (ignore (f counts : real); false)
+        handle T.InvalidData _ => true | _ => false
+      val () = Harness.check "gini refuses a negative count" (refused T.gini [~1, 3])
+      val () = Harness.check "entropy refuses a negative count"
+                 (refused T.entropy [3, ~1])
+      val () = Harness.check "negative counts summing to zero are refused"
+                 (refused T.gini [~2, 2])
+      (* the total does not fit a 32-bit int *)
+      val big = 2147483647
+      fun value f counts = f counts handle Overflow => ~1.0
+      val () = checkApprox "gini of two huge equal counts = 0.5"
+                 (0.5, value T.gini [big, big])
+      val () = checkApprox "entropy of two huge equal counts = ln 2"
+                 (ln 2.0, value T.entropy [big, big])
+
       val () = Harness.section "variance (population)"
       val () = checkApprox "variance constant = 0"
                  (0.0, T.variance [7.0, 7.0, 7.0])

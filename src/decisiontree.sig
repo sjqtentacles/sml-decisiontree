@@ -55,14 +55,16 @@ sig
      (different lengths), when the feature/label counts disagree, when a
      feature is NaN, or when a regression target is NaN or infinite. Also
      raised by `predict`/`predictClass` when the sample does not have as many
-     features as the training rows. *)
+     features as the training rows, and by `gini`/`entropy` on a negative
+     count. *)
   exception InvalidData of string
 
   (* ---- impurity helpers (exposed; pure) ---- *)
 
   (* `gini counts` and `entropy counts` take the per-class counts at a node
      (any order; zeros allowed) and return the impurity in nats for entropy,
-     and the Gini index in [0, 1). Empty/zero-total input is impurity 0.0. *)
+     and the Gini index in [0, 1). Empty/zero-total input is impurity 0.0;
+     a negative count raises `InvalidData`. *)
   val gini    : int list -> real
   val entropy : int list -> real
 
