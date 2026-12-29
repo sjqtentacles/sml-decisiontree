@@ -56,6 +56,23 @@ struct
       val () = Harness.checkRaises "regression feature/target mismatch raises"
                  (fn () => T.fitRegressor deep
                              { features = [[1.0],[2.0]], targets = [1.0] })
+      fun badTargets name ys =
+        Harness.check name
+          ((ignore (T.fitRegressor deep { features = [[0.0],[1.0]], targets = ys }); false)
+           handle T.InvalidData _ => true | _ => false)
+      val () = badTargets "NaN target raises InvalidData" [0.0 / 0.0, 1.0]
+      val () = badTargets "infinite target raises InvalidData" [1.0, Real.posInf]
+
+      val () = Harness.section "purity is equality of targets, not zero variance"
+      (* The computed mean of three 0.1s is not 0.1, so their computed variance
+         is not zero. *)
+      val tenths = T.fitRegressor deep
+                     { features = [[0.0],[1.0],[2.0]], targets = [0.1, 0.1, 0.1] }
+      val () = Harness.checkInt "three equal targets -> single leaf" (1, T.numLeaves tenths)
+      val () = checkApprox "and they predict that target" (0.1, T.predict tenths [1.0])
+      val near = T.fitRegressor deep
+                   { features = [[0.0],[1.0],[2.0]], targets = [0.1, 0.1, 0.2] }
+      val () = Harness.checkInt "one different target -> two leaves" (2, T.numLeaves near)
     in
       ()
     end

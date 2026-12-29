@@ -66,6 +66,46 @@ struct
       val () = Harness.check "tie-break reproducible"
                  (sameTreeClass (t1, t2)
                     [ [0.0, 1.0], [1.0, 0.0], [0.5, 0.5], [0.0, 0.0], [1.0, 1.0] ])
+
+      val () = Harness.section "tie-break holds when equal scores round differently"
+      (* In each dataset the best splits on feature 0 and on feature 1 have the
+         same score as exact numbers but not as reals. Feature 0 must win; the
+         probe is a point where the two stumps disagree. *)
+      val stump : T.params = { maxDepth = 1, minSplit = 2 }
+      fun rotations xs =
+        List.tabulate (List.length xs, fn k => List.drop (xs, k) @ List.take (xs, k))
+      fun everyOrder f rows = List.all (f o ListPair.unzip) (rotations rows)
+      val giniRows =
+        ListPair.zip
+          ([ [2.0,0.0], [1.0,2.0], [1.0,1.0], [2.0,1.0], [1.0,0.0], [0.0,0.0] ],
+           [ 2, 1, 0, 0, 0, 1 ])
+      val () = Harness.check "gini: feature 0 wins in every rotation of the rows"
+                 (everyOrder
+                    (fn (fs, ls) =>
+                       T.predictClass (T.fitClassifier stump { features = fs, labels = ls })
+                         [0.0, 0.0] = 1)
+                    giniRows)
+      val entropyRows =
+        ListPair.zip
+          ([ [1.0,1.0], [1.0,0.0], [2.0,1.0], [2.0,2.0], [2.0,2.0] ],
+           [ 0, 1, 2, 1, 1 ])
+      val () = Harness.check "entropy: feature 0 wins in every rotation of the rows"
+                 (everyOrder
+                    (fn (fs, ls) =>
+                       T.predictClass
+                         (T.fitClassifierWith T.Entropy stump { features = fs, labels = ls })
+                         [0.0, 2.0] = 0)
+                    entropyRows)
+      val varianceRows =
+        ListPair.zip
+          ([ [1.0,0.0], [1.0,2.0], [2.0,1.0], [2.0,0.0], [2.0,2.0] ],
+           [ 0.7, 0.7, 0.3, 0.3, 0.7 ])
+      val () = Harness.check "variance: feature 0 wins in every rotation of the rows"
+                 (everyOrder
+                    (fn (fs, ys) =>
+                       approx (0.7, T.predict (T.fitRegressor stump { features = fs, targets = ys })
+                                      [0.0, 0.0]))
+                    varianceRows)
     in
       ()
     end

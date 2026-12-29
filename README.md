@@ -12,7 +12,7 @@ both [MLton](http://mlton.org/) and [Poly/ML](https://www.polyml.org/).
 
 ## Status
 
-- 58 assertions, green on MLton and Poly/ML.
+- 80 assertions, green on MLton and Poly/ML.
 - Basis library only; no vendored dependencies, builds standalone.
 - Pure and deterministic across compilers: no FFI, no wall-clock, no ambient
   randomness, no threads. Fitting the same dataset with the same
@@ -27,7 +27,9 @@ ordering beyond what the data implies:
 - Candidate thresholds for a feature are the **midpoints of its sorted unique
   values** among a node's samples. A sample goes left iff `value <= threshold`.
 - The chosen split **minimises weighted child impurity**. Ties in the score
-  are broken by **lowest feature index, then lowest threshold**.
+  are broken by **lowest feature index, then lowest threshold**. Gini scores
+  are compared exactly; entropy and variance scores closer than 1e-12 of the
+  node's own impurity count as tied, so rounding does not decide.
 - A node becomes a leaf at `maxDepth`, when it holds fewer than `minSplit`
   samples, when it is pure, or when no split separates its samples.
 - A classification leaf predicts the **plurality** class (ties to the lowest
@@ -122,7 +124,9 @@ val numLeaves : tree -> int    (* number of leaves (>= 1)                     *)
 
 - **Features** are one `real list` per sample, all the same length (the
   feature dimension). `fitClassifier`/`fitRegressor` raise `InvalidData` on an
-  empty dataset, ragged rows, or a feature/label count mismatch.
+  empty dataset, ragged rows, a feature/label count mismatch, a NaN feature,
+  or a NaN or infinite regression target. `predict`/`predictClass` raise it
+  when the sample's length differs from the training rows'.
 - **Splits** send a sample left iff its feature value is `<= threshold`.
 - `fitClassifier` uses **Gini**; `fitClassifierWith Entropy` uses entropy.
   Both produce identical splits on cleanly separable data.
@@ -141,7 +145,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (58 assertions): the exposed
+Both compilers run the same strict-TDD suite (80 assertions): the exposed
 impurity helpers (Gini / entropy / variance) against hand-derived closed
 forms; a linearly separable and a 2-D quadrant classification problem each
 reaching 100% training accuracy; the `maxDepth` and `minSplit` stopping rules;

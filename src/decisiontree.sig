@@ -16,13 +16,17 @@
    Splitting (standard CART):
      - At each node the learner scans every feature. For a feature, the
        candidate thresholds are the midpoints of the *sorted unique* values
-       that feature takes among the node's samples. A candidate split sends a
-       sample left iff its feature value is `<= threshold`.
+       that feature takes among the node's samples (or, where rounding or an
+       infinite value leaves no such midpoint, the lower of the two). A
+       candidate split sends a sample left iff its feature value is
+       `<= threshold`.
      - The chosen split minimises the weighted average child impurity, where
        impurity is Gini (default) or entropy for classification and variance
        for regression.
      - Determinism: ties in the best-split score are broken by lowest feature
-       index, then by lowest threshold. With no usable split (all candidate
+       index, then by lowest threshold. Gini scores are compared exactly;
+       entropy and variance scores closer than 1e-12 of the node's own
+       impurity count as tied. With no usable split (all candidate
        splits leave one child empty, or the node is pure) the node becomes a
        leaf.
 
@@ -48,7 +52,10 @@ sig
   type params = { maxDepth : int, minSplit : int }
 
   (* Raised when a dataset is empty, or when the feature rows are ragged
-     (different lengths), or when the feature/label counts disagree. *)
+     (different lengths), when the feature/label counts disagree, when a
+     feature is NaN, or when a regression target is NaN or infinite. Also
+     raised by `predict`/`predictClass` when the sample does not have as many
+     features as the training rows. *)
   exception InvalidData of string
 
   (* ---- impurity helpers (exposed; pure) ---- *)
