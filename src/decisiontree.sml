@@ -61,16 +61,20 @@ struct
 
   (* ---- impurity helpers (exposed) ---- *)
 
-  fun sumInt xs = List.foldl (fn (a, b) => a + b) 0 xs
+  (* The total of per-class counts, summed as a real because it may exceed
+     MLton's 32-bit int. *)
+  fun countTotal counts =
+    if List.exists (fn c => c < 0) counts
+    then raise InvalidData "negative class count"
+    else List.foldl (fn (c, acc) => acc + real c) 0.0 counts
 
   fun gini counts =
     let
-      val total = sumInt counts
+      val t = countTotal counts
     in
-      if total <= 0 then 0.0
+      if t <= 0.0 then 0.0
       else
         let
-          val t = real total
           val sq =
             List.foldl
               (fn (c, acc) => let val p = real c / t in acc + p * p end)
@@ -82,19 +86,15 @@ struct
 
   fun entropy counts =
     let
-      val total = sumInt counts
+      val t = countTotal counts
     in
-      if total <= 0 then 0.0
+      if t <= 0.0 then 0.0
       else
-        let
-          val t = real total
-        in
-          List.foldl
-            (fn (c, acc) =>
-               if c <= 0 then acc
-               else let val p = real c / t in acc - p * Math.ln p end)
-            0.0 counts
-        end
+        List.foldl
+          (fn (c, acc) =>
+             if c <= 0 then acc
+             else let val p = real c / t in acc - p * Math.ln p end)
+          0.0 counts
     end
 
   fun mean xs =
@@ -426,7 +426,18 @@ struct
       walk root
     end
 
-  fun predictClass tree x = Real.round (predict tree x)
+  (* Exact halves go to the even neighbour. `Real.round` should do that, but
+     Poly/ML 5.9.2 rounds them up on arm64. *)
+  fun predictClass tree x =
+    let
+      val v = predict tree x
+      val n = Real.trunc v
+      val d = Real.abs (v - real n)
+    in
+      if d > 0.5 orelse (Real.== (d, 0.5) andalso n mod 2 <> 0)
+      then (if v < 0.0 then n - 1 else n + 1)
+      else n
+    end
 
   (* ---- introspection ---- *)
 
